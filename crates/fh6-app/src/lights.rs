@@ -1,5 +1,4 @@
 use bevy::asset::RenderAssetUsages;
-use bevy::camera::Exposure;
 use bevy::gltf::GltfMaterialExtras;
 use bevy::light::SpotLightTexture;
 use bevy::prelude::*;
@@ -8,7 +7,9 @@ use fh6_core::lamp::LampChannels;
 use fh6_core::projectors::{BeamPattern, HeadlightProjector};
 use std::collections::BTreeMap;
 
-use crate::CarMotion;
+use crate::scene::SceneSettings;
+use crate::vehicle::Car;
+use crate::UiFocus;
 
 // TimeOfDay_Brio.ppr's EmissiveScales.CarEmissiveEV curves are
 // constant for PG_CarPark_Sunny and Forte_Night_01_Summer, respectively.
@@ -20,8 +21,6 @@ pub(crate) struct CarLights {
     pub headlights: bool,
     pub running: bool,
     pub inspect_brakes: bool,
-    pub dusk: bool,
-    pub editing_filter: bool,
 }
 
 impl CarLights {
@@ -56,13 +55,12 @@ pub(crate) fn install(app: &mut App) {
             Update,
             (toggle_lights, bind_materials, update_lamps, update_beams)
                 .chain()
-                .after(crate::drive_car),
-        )
-        .add_systems(Update, update_daylight);
+                .in_set(crate::Stage::Present),
+        );
 }
 
-fn toggle_lights(keys: Res<ButtonInput<KeyCode>>, mut lights: ResMut<CarLights>) {
-    if keys.just_pressed(KeyCode::KeyL) && !lights.editing_filter {
+fn toggle_lights(keys: Res<ButtonInput<KeyCode>>, focus: Res<UiFocus>, mut lights: ResMut<CarLights>) {
+    if keys.just_pressed(KeyCode::KeyL) && !focus.keyboard {
         lights.headlights = !lights.headlights;
         lights.running = lights.headlights;
     }
@@ -90,13 +88,14 @@ fn bind_materials(
 
 fn update_lamps(
     lights: Res<CarLights>,
-    motion: Res<CarMotion>,
+    scene: Res<SceneSettings>,
+    car: Res<Car>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut lamps: Query<(&MeshMaterial3d<StandardMaterial>, &mut LampMaterial)>,
 ) {
-    let scale = if lights.dusk { DUSK_LAMP_SCALE } else { DAY_LAMP_SCALE };
+    let scale = if scene.environment.low_light() { DUSK_LAMP_SCALE } else { DAY_LAMP_SCALE };
     for (handle, mut lamp) in &mut lamps {
-        let factor = lights.factor(lamp.channels, motion.braking) * scale;
+        let factor = lights.factor(lamp.channels, car.sim.braking) * scale;
         if lamp.last_factor == Some(factor) {
             continue;
         }
@@ -189,42 +188,6 @@ fn update_beams(lights: Res<CarLights>, mut beams: Query<&mut Visibility, With<R
     for mut beam in &mut beams {
         beam.set_if_neq(visibility);
     }
-}
-
-fn update_daylight(
-    lights: Res<CarLights>,
-    mut last: Local<Option<bool>>,
-    mut ambient: ResMut<GlobalAmbientLight>,
-    mut sun: Query<(&mut DirectionalLight, &mut Transform), With<bevy::light::SunDisk>>,
-    mut camera: Query<(&mut Exposure, &mut DistanceFog), With<Camera3d>>,
-) {
-    if *last == Some(lights.dusk) {
-        return;
-    }
-    let Ok((mut sun, mut transform)) = sun.single_mut() else {
-        return;
-    };
-    let (position, illuminance, fill) = if lights.dusk {
-        (Vec3::new(120., -3., 90.), 1600., 8.)
-    } else {
-        (crate::DAY_SUN, crate::DAY_ILLUMINANCE, crate::DAY_AMBIENT)
-    };
-    *transform = Transform::from_translation(position).looking_at(Vec3::ZERO, Vec3::Y);
-    sun.illuminance = illuminance;
-    ambient.brightness = fill;
-    if let Ok((mut exposure, mut fog)) = camera.single_mut() {
-        *exposure = if lights.dusk {
-            Exposure { ev100: 5.0 }
-        } else {
-            Exposure::default()
-        };
-        fog.color = if lights.dusk {
-            Color::srgb(0.13, 0.14, 0.19)
-        } else {
-            crate::DAY_FOG
-        };
-    }
-    *last = Some(lights.dusk);
 }
 
 #[cfg(test)]

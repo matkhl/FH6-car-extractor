@@ -3029,13 +3029,14 @@ dependencies = [
  "bevy",
  "bevy_egui",
  "fh6-core",
+ "half",
  "hound",
+ "image",
  "quick-xml 0.42.0",
  "rfd",
  "rodio",
  "serde",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]
@@ -6032,19 +6033,6 @@ name = "tap"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "55937e1799185b12863d447f42597ed69d9928686b8d88a1df17376a097d8369"
-
-[[package]]
-name = "tempfile"
-version = "3.27.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
-dependencies = [
- "fastrand",
- "getrandom",
- "once_cell",
- "rustix 1.1.4",
- "windows-sys 0.61.2",
-]
 
 [[package]]
 name = "test-log"
