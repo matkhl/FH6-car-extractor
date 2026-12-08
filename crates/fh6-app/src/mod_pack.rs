@@ -1,18 +1,22 @@
 use bevy::prelude::*;
 use bevy_egui::egui;
-use fh6_core::{mod_pack::export_mod_pack, Config, GameInstall};
+use fh6_core::mod_pack::{export_mod_pack, PackOptions};
+use fh6_core::{Config, GameInstall};
 use std::path::Path;
 use std::sync::{mpsc, Mutex};
 
 enum Update {
     Progress(String),
-    Done(String),
+    Done(String, bool),
 }
 
 #[derive(Resource, Default)]
 pub struct PackExport {
     receiver: Option<Mutex<mpsc::Receiver<Update>>>,
     message: String,
+    /// Set when the finished pack lacks driving audio for some car.
+    incomplete: bool,
+    options: PackOptions,
 }
 
 impl PackExport {
@@ -22,8 +26,9 @@ impl PackExport {
             loop {
                 match receiver.try_recv() {
                     Ok(Update::Progress(msg)) => self.message = msg,
-                    Ok(Update::Done(msg)) => {
+                    Ok(Update::Done(msg, incomplete)) => {
                         self.message = msg;
+                        self.incomplete = incomplete;
                         self.receiver = None;
                         break;
                     }
@@ -36,6 +41,8 @@ impl PackExport {
                 }
             }
         }
+        ui.checkbox(&mut self.options.glb, "Also write one GLB per car");
+        ui.checkbox(&mut self.options.source_zip, "Include the original game archives (source.zip)");
         let count = config.selected_cars.len();
         let enabled = self.receiver.is_none() && count > 0 && install.is_some();
         if ui
@@ -54,7 +61,17 @@ impl PackExport {
             }
         }
         if !self.message.is_empty() {
-            ui.label(&self.message);
+            if self.incomplete {
+                ui.colored_label(egui::Color32::from_rgb(235, 110, 100), &self.message);
+            } else {
+                ui.label(&self.message);
+            }
+        }
+        if self.receiver.is_none() && matches!(fh6_core::audio_decode::audio_reader(), Ok(None)) {
+            ui.colored_label(
+                egui::Color32::from_rgb(235, 110, 100),
+                "The audio reader is not installed: encrypted engine loops will not be decoded.",
+            );
         }
     }
 
@@ -69,16 +86,18 @@ impl PackExport {
         }
         let (sender, receiver) = mpsc::channel();
         self.message = "Preparing export…".into();
+        self.incomplete = false;
+        let options = self.options.clone();
         self.receiver = Some(Mutex::new(receiver));
         std::thread::spawn(move || {
-            let result = export_mod_pack(&install, &workspace, &cars, &path, |line| {
+            let result = export_mod_pack(&install, &workspace, &cars, &path, &options, |line| {
                 let _ = sender.send(Update::Progress(line.into()));
             });
-            let message = match result {
-                Ok(pack) => pack.to_string(),
-                Err(e) => format!("Export failed: {e}"),
+            let (message, incomplete) = match result {
+                Ok(pack) => (pack.to_string(), !pack.incomplete_audio.is_empty()),
+                Err(e) => (format!("Export failed: {e}"), true),
             };
-            let _ = sender.send(Update::Done(message));
+            let _ = sender.send(Update::Done(message, incomplete));
         });
     }
 }

@@ -44,32 +44,56 @@ Launch the Bevy preview with a specific car and road LOD.
 cargo run -p fh6-app -- --preview FOR_MustangGT390FE_68 --lod 1
 ```
 
-The preview writes a self-contained GLB to `<workspace>/assets/cars/<car>.lod<N>.glb`.
-For a standalone export from an extracted car directory, use
+Pick a car in the library on the left to preview it. **↑** and **↓** move through
+the list, and the highlighted car loads when you pause. The checkbox on each row
+adds the car to the export pack. The inspector on the right has **Car**,
+**Lighting**, **Audio** and **Export** tabs. The game folder is under **Settings**.
+**H** shows or hides the controls.
+
+Cars load in the background. The preview caches each GLB at
+`<workspace>/assets/cars/<car>/lod<N>-<build>.glb`, so loading the same car again
+with the same exporter build takes well under a second. For a standalone export from an
+extracted car directory, use
 `cargo run -p fh6-core --example export_glb -- <car-dir> <out.glb> [lod]`.
 Omit the LOD for showroom detail.
 
+The preview also accepts `--env day|dusk|night|studio` and `--screenshot <png>`. With
+`--screenshot` it saves one image once the car has loaded, then exits.
+
 ### Export selected cars for a mod
 
-Check the cars in the preview, click **Export mod pack**, and choose a parent
-folder. The app creates a new `FH6-car-pack` directory and shows progress while
-you continue using the preview. You can also give the exporter a new folder name
-and explicit car IDs on the command line.
+Tick the cars in the library, open the **Export** tab, click **Export mod pack**,
+and choose a parent folder. The app creates a new `FH6-car-pack` directory and
+shows progress while you continue using the preview. You can also give the
+exporter a new folder name and explicit car IDs on the command line.
 
 ```powershell
 cargo run --offline -p fh6-core --bin export_mod_pack -- "D:\ModWork\NSX-and-GT3-RS" ACU_NSXTypeS_22 POR_911GT3RS_23
 ```
 
-Omit the IDs to use the preview's saved selection. Give the mod author the whole
-folder. Open `manifest.json` to find each vehicle's `car.json`.
+Omit the IDs to use the preview's saved selection. `--glb` also writes one
+self-contained GLB per car. `--source-zip` also copies each car's original game
+archive. Both are off by default. Give the mod author the whole folder.
+
+Open `manifest.json` to find each vehicle's `car.json`. The manifest records:
+
+- `exporter`: the exporter version and build.
+- `preflight`: whether the driving-audio reader was installed, and which cars
+  lack playable engine loops.
+- `options`: the options used.
+
+`schema/` in the pack holds JSON schemas for the manifest, `car.json` and
+`engine.json`. Each warning in `car.json` has a `code`, a `severity` and a
+`message`.
 
 | Asset | Where to start |
 |---|---|
 | Editable geometry and materials | Import one `cars/<id>/models/*.gltf` at a time. Each authored stock detail level has its own model. Keep the sibling binary buffer and the shared `textures/` folder beside it. |
 | Assembly and lights | `cars/<id>/assembly.json` describes the car-space axes, seats, attachment matrices, wheel pivots, tire fitment and light projectors. Beam mask paths are relative to that file. |
-| Source artwork and animation | `cars/<id>/source.zip` preserves the full local car archive. `shared/visual/` contains resolved shared material, shader, texture and tire sources for the exported models. |
+| Quick viewing | `cars/<id>/models/<id>.glb`, when exported with `--glb`, opens in any glTF viewer. |
+| Source artwork and animation | `shared/visual/` contains resolved shared material, shader, texture and tire sources for the exported models. `cars/<id>/source.zip` preserves the full local car archive when exported with `--source-zip`. |
 | Startup and effects | `audio.startup_wavs` in `car.json` links to the configured starter recordings when available. `audio.sources` links event roles to the original banks, XML and decoded PCM WAV indexes. Shared sources are stored once per pack. |
-| Running engine | In `car.json`, open `audio.driving_wavs` for direct links to idle, on-load and off-load WAVs by channel and RPM. The original throttle tables, when available, identify which recordings and RPMs belong together. The game XML supplies the mixing curves. |
+| Running engine | `cars/<id>/engine.json` is what the preview plays. It lists each layer's control input, volume curves and loops by band and RPM, the one-shot pools by role, gearing, idle and redline. Every loop holds a whole number of engine cycles (`cycles`), so a player can lock all loops of a layer to one engine phase. `audio.driving_wavs` in `car.json` still links the raw WAVs by channel and RPM. |
 
 On a new Windows machine, install the offline driving-audio reader once using
 PowerShell and .NET SDK 8 or later. Setup downloads pinned archive-reader
@@ -96,11 +120,23 @@ boost equipment and the preview uses approximate gearing.
 python tools/import_audio_equipment.py <fh6_db.sqlite> <workspace>
 ```
 
-The preview plays the assigned starter once and blends exterior engine, intake
-and exhaust recordings by throttle and RPM. Hold **W** to hear the on-load
-bands and release it to hear the off-load bands. The sidebar reports when a
-car lacks playable recordings. **3** and **4** toggle the hood and rear lid
-when the car supports them.
+The preview plays the starter, then runs one engine synth on the audio thread.
+Each layer's loops play phase-locked at the current RPM and are aligned on their
+waveforms, so neighbouring recordings do not cancel as they crossfade. A small
+vehicle model drives the synth with the car's gearing. It provides clutch slip,
+limiter cuts, upshifts and blipped downshifts, engine braking and turbo boost.
+The car's own one-shots play for gear changes, the limiter, lift-off pops,
+blow-off, and the doors, hood and trunk. The **Audio** tab shows a level meter
+for each layer, with mute and solo, and warns in red when a car lacks driving audio.
+
+**Render test drive** in the **Audio** tab, or the following command, renders the
+same synth offline. It writes a scripted drive and an RPM sweep to WAV with a
+spectrogram under `<workspace>/exports/audio-checks/`. It also writes a report
+that checks for clicks, clipping and uneven crossfades.
+
+```powershell
+cargo run --release -p fh6-app -- --render-audio POR_911GT3RS_23
+```
 
 An Arma 3 author can use this folder for model conversion, material setup, audio
 mixing, vehicle configuration and in-game testing. Authored Mojo animation clips
@@ -108,11 +144,11 @@ are preserved in the source archive. Their motion still needs conversion.
 
 ### Preview lighting
 
-Press **L** to switch on the headlights and running lights. Hold **Space** to
-inspect the brake lights while parked. Braking against the direction of travel
-also lights them. Use the **Headlights**, **Running lights** and **Brake lights**
-checkboxes to inspect each circuit independently, and select **Dusk** to see
-the lamps and their road illumination in lower light. Standalone GLBs open
+Press **L** to switch on the headlights and running lights. Braking lights the
+stop lamps. Use the checkboxes in the **Lighting** tab to inspect each circuit
+on its own. The toolbar switches between **Day**, **Dusk** and **Night** on the road
+and a **Studio** with a turntable floor. Bloom and ambient occlusion can be
+turned off in the **Lighting** tab. Standalone GLBs open
 with the lamps off. Their controlled materials carry emission maps and
 `extras.lampChannels` with linear color and weights for each circuit.
 

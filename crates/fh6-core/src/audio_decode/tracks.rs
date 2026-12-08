@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, fs, path::Path};
 
 /// A verbatim EngineSynth throttle table. It references tracks by their
 /// original source member names. Paths are relative to the source index.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TrackList {
     pub file: String,
     pub source_member: String,

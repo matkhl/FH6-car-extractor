@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fh6-car-mod-pack/car.schema.json",
+  "title": "FH6 car mod pack: one car",
+  "description": "cars/<id>/car.json. Paths are relative to the pack root.",
+  "type": "object",
+  "required": ["id", "paths_relative_to", "models", "assembly", "engine", "audio_complete", "shared_visual_sources", "audio", "warnings"],
+  "properties": {
+    "id": { "type": "string" },
+    "paths_relative_to": { "const": "package root" },
+    "models": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["level", "file", "triangles", "meshes", "materials"],
+        "properties": {
+          "level": { "type": "string", "description": "showroom or lod-<n>" },
+          "file": { "type": "string", "description": "An editable .gltf with external buffer and PNG textures." },
+          "triangles": { "type": "integer" },
+          "meshes": { "type": "integer" },
+          "materials": { "type": "integer" },
+          "bounds_m": { "type": ["array", "null"] }
+        }
+      }
+    },
+    "glb": { "type": "string", "description": "Self-contained GLB, present when the pack was exported with it." },
+    "source": { "type": "string", "description": "The original game archive, present when the pack was exported with it." },
+    "assembly": { "type": "string" },
+    "engine": { "type": ["string", "null"], "description": "cars/<id>/engine.json, see engine.schema.json." },
+    "audio_complete": { "type": "boolean", "description": "The engine profile has playable loops." },
+    "shared_visual_sources": { "type": "array", "items": { "type": "string" } },
+    "audio": { "type": "object", "description": "Every audio source of the car, with roles, assignments and decoded clip indexes." },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["code", "severity", "message"],
+        "properties": {
+          "code": { "type": "string", "description": "Stable category, such as audio.decode or visual.texture." },
+          "severity": { "enum": ["info", "warning", "error"] },
+          "message": { "type": "string" }
+        }
+      }
+    }
+  }
+}

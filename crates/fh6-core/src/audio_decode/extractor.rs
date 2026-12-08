@@ -21,7 +21,7 @@ impl Extraction {
     }
 }
 
-fn executable() -> Result<Option<PathBuf>> {
+pub(super) fn executable() -> Result<Option<PathBuf>> {
     if let Some(value) = std::env::var_os("FH6_AUDIO_EXTRACTOR") {
         let path = PathBuf::from(value);
         if !path.is_absolute() || !path.is_file() {

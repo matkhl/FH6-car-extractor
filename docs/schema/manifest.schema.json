@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fh6-car-mod-pack/manifest.schema.json",
+  "title": "FH6 car mod pack manifest",
+  "description": "manifest.json at the root of a pack. Paths are relative to the pack root.",
+  "type": "object",
+  "required": ["format", "version", "exporter", "preflight", "options", "cars", "warning_count", "audio"],
+  "properties": {
+    "format": { "const": "fh6-car-mod-pack" },
+    "version": { "const": 2 },
+    "exporter": {
+      "type": "object",
+      "required": ["name", "version", "build", "audio_decoder"],
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" },
+        "build": { "type": "string", "description": "Hash of the exporter source that wrote this pack." },
+        "audio_decoder": { "type": "string", "description": "Hash of the audio decoder source." }
+      }
+    },
+    "preflight": {
+      "type": "object",
+      "required": ["audio_reader", "audio_complete", "incomplete_audio"],
+      "properties": {
+        "audio_reader": { "type": "string", "description": "installed, missing, or invalid: <reason>." },
+        "audio_complete": { "type": "boolean", "description": "Every car has playable engine loops." },
+        "incomplete_audio": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "options": {
+      "type": "object",
+      "required": ["source_zip", "glb"],
+      "properties": { "source_zip": { "type": "boolean" }, "glb": { "type": "boolean" } }
+    },
+    "cars": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "manifest", "warnings", "audio_complete"],
+        "properties": {
+          "id": { "type": "string" },
+          "manifest": { "type": "string", "description": "cars/<id>/car.json" },
+          "warnings": { "type": "integer", "minimum": 0 },
+          "audio_complete": { "type": "boolean" }
+        }
+      }
+    },
+    "warning_count": { "type": "integer", "minimum": 0 },
+    "audio": {
+      "type": "object",
+      "required": ["unique_sources", "wav_count", "unavailable_clip_count"],
+      "properties": {
+        "unique_sources": { "type": "integer", "minimum": 0 },
+        "wav_count": { "type": "integer", "minimum": 0 },
+        "unavailable_clip_count": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

@@ -2,13 +2,27 @@
 
 use crate::audio_decode::{decode_source, DecodedAudio};
 use crate::car_audio::{self, AudioSourceKind};
-use crate::export::{export_editable, stock_lods, ExportOptions};
+use crate::engine_profile::{self, Decoded, EngineProfile};
+use crate::export::{export_editable, export_glb, stock_lods, ExportOptions};
 use crate::{list_cars, Error, GameInstall, Result};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Package layout version. 2 added engine.json, structured warnings, the
+/// exporter stamp and preflight results.
+pub const PACK_VERSION: u32 = 2;
+
+/// What goes into a pack besides the editable models, audio and manifests.
+#[derive(Clone, Debug, Default)]
+pub struct PackOptions {
+    /// Copy each car's original game archive as `source.zip`.
+    pub source_zip: bool,
+    /// Also write one self-contained GLB per car at its best stock detail level.
+    pub glb: bool,
+}
 
 #[derive(Debug)]
 pub struct PackSummary {
@@ -17,6 +31,9 @@ pub struct PackSummary {
     pub wavs: usize,
     pub unavailable_clips: usize,
     pub warnings: usize,
+    /// Cars whose engine profile has no playable loops.
+    pub incomplete_audio: Vec<String>,
+    pub reader_installed: bool,
 }
 
 impl std::fmt::Display for PackSummary {
@@ -30,9 +47,55 @@ impl std::fmt::Display for PackSummary {
             self.wavs,
             self.unavailable_clips,
             self.warnings
-        )
+        )?;
+        if !self.incomplete_audio.is_empty() {
+            write!(f, " Driving audio incomplete: {}.", self.incomplete_audio.join(", "))?;
+            if !self.reader_installed {
+                write!(f, " The audio reader is not installed.")?;
+            }
+        }
+        Ok(())
     }
 }
+
+/// A warning with a stable code for tools and a severity for display.
+pub fn structured_warning(message: &str) -> Value {
+    let lower = message.to_ascii_lowercase();
+    let (code, severity) = if lower.contains("no playable engine") {
+        ("audio.engine_missing", "error")
+    } else if lower.contains("not decoded") || lower.contains("decode") || lower.contains("unavailable") || lower.contains("extractor") {
+        ("audio.decode", "warning")
+    } else if lower.contains("audio")
+        || lower.contains("bank")
+        || lower.contains("enginesynth")
+        || lower.contains("modularcar")
+        || lower.contains("synth parameters")
+    {
+        ("audio.reference", "warning")
+    } else if lower.starts_with("missing shared") {
+        ("visual.shared_missing", "warning")
+    } else if lower.contains("texture") || lower.contains(".swatchbin") || lower.contains("png") {
+        ("visual.texture", "warning")
+    } else if lower.contains("beam") || lower.contains("projector") || lower.contains("lamp") {
+        ("visual.lights", "info")
+    } else if lower.contains("wheel") || lower.contains("tire") || lower.contains("brake") {
+        ("visual.wheels", "warning")
+    } else if lower.contains(" mesh ") || lower.contains(" material ") {
+        ("visual.mesh", "warning")
+    } else if lower.contains("locators") || lower.contains("panel") {
+        ("visual.rig", "warning")
+    } else {
+        ("general", "warning")
+    };
+    json!({"code":code, "severity":severity, "message":message})
+}
+
+/// JSON schemas for the files in a pack, written beside them.
+pub const SCHEMAS: [(&str, &str); 3] = [
+    ("manifest.schema.json", include_str!("../../../docs/schema/manifest.schema.json")),
+    ("car.schema.json", include_str!("../../../docs/schema/car.schema.json")),
+    ("engine.schema.json", include_str!("../../../docs/schema/engine.schema.json")),
+];
 
 fn write_json(path: &Path, value: &Value) -> Result<()> {
     fs::write(path, serde_json::to_vec_pretty(value)?)?;
@@ -173,6 +236,10 @@ struct AudioCache {
     wavs: usize,
     unavailable: usize,
     warnings: usize,
+    /// Decoded sources by game path, for engine profiles.
+    decoded: BTreeMap<String, Decoded>,
+    /// Engine profile of each car, with paths relative to the package root.
+    profiles: BTreeMap<String, EngineProfile>,
 }
 
 impl AudioCache {
@@ -186,12 +253,12 @@ impl AudioCache {
         warnings: &mut Vec<String>,
     ) -> Result<Value> {
         let resolved = car_audio::resolve_with_workspace(install, car, workspace)?;
-        warnings.extend(resolved.warnings);
+        warnings.extend(resolved.warnings.iter().cloned());
         let mut refs = Vec::new();
         let mut startup = Vec::new();
         let mut driving = Vec::new();
         let mut driving_wavs = Vec::new();
-        for source in resolved.sources {
+        for source in &resolved.sources {
             safe_relative(&source.path)?;
             let raw = format!("audio/source/{}", source.path);
             if !self.sources.contains_key(&source.path) {
@@ -243,6 +310,7 @@ impl AudioCache {
                             self.driving_files.insert(source.path.clone(), files);
                         }
                     }
+                    self.decoded.insert(source.path.clone(), Decoded { dir: decoded.clone(), audio: result.clone() });
                     write_json(
                         &dir.join("index.json"),
                         &json!({
@@ -282,6 +350,8 @@ impl AudioCache {
             }
             refs.push(reference);
         }
+        let profile = engine_profile::build(car, &resolved, &self.decoded, &install.audio_dir(), "package root");
+        self.profiles.insert(car.to_owned(), profile);
         Ok(
             json!({"startup_wavs":startup, "driving_layers":driving, "driving_wavs":driving_wavs, "sources":refs,
             "stock_equipment":resolved.equipment, "omitted_roles":resolved.omitted,
@@ -307,10 +377,22 @@ pub fn export_mod_pack(
     workspace: &Path,
     selected: &[String],
     destination: &Path,
+    options: &PackOptions,
     mut progress: impl FnMut(&str),
 ) -> Result<PackSummary> {
     if selected.is_empty() {
         return Err(Error::Other("Select at least one car to export".into()));
+    }
+    // Preflight: without the reader, encrypted engine loops cannot be decoded.
+    let reader = crate::audio_decode::audio_reader();
+    let reader_installed = matches!(reader, Ok(Some(_)));
+    let reader_state = match &reader {
+        Ok(Some(_)) => "installed".to_string(),
+        Ok(None) => "missing".to_string(),
+        Err(e) => format!("invalid: {e}"),
+    };
+    if !reader_installed {
+        progress("The audio reader is not installed: encrypted engine loops will stay undecoded.");
     }
     let catalog: BTreeMap<_, _> = list_cars(install)?
         .into_iter()
@@ -340,14 +422,20 @@ pub fn export_mod_pack(
     let mut visuals = SharedVisuals::default();
     let mut manifests = Vec::new();
     let mut warning_count = 0;
+    let mut incomplete_audio = Vec::new();
     for (i, entry) in cars.iter().enumerate() {
         let car = &entry.name;
         let prefix = format!("{}/{}  {car}", i + 1, cars.len());
         progress(&format!("{prefix} — reading stock assets"));
         let base = format!("cars/{car}");
         let dir = pack.join(&base);
-        let raw = dir.join("source.zip");
-        copy_new(&entry.zip_path, &raw)?;
+        let raw = if options.source_zip {
+            let raw = dir.join("source.zip");
+            copy_new(&entry.zip_path, &raw)?;
+            raw
+        } else {
+            entry.zip_path.clone()
+        };
         let extracted = crate::extract::car_dir(&work, car);
         crate::extract::unpack_archive(&raw, car, &extracted)?;
         let assets = crate::assets::parse_car_dir_with_library(car, &extracted, Some(&library))?;
@@ -371,6 +459,15 @@ pub fn export_mod_pack(
                 "{car} contains no exportable stock body LODs"
             )));
         }
+        let glb = if options.glb {
+            progress(&format!("{prefix} — writing GLB"));
+            let lod = stock_lods(&assets).into_iter().next().flatten();
+            let file = format!("{base}/models/{car}.glb");
+            export_glb(&assets, &ExportOptions { lod, embed_ao: true, ..Default::default() }, &pack.join(&file))?;
+            Some(file)
+        } else {
+            None
+        };
         let mut shared =
             visuals.export(&install.media_dir(), &pack, dependencies, &mut warnings)?;
         if let Some(tire) = &assets.tire_archive {
@@ -398,26 +495,59 @@ pub fn export_mod_pack(
             loose.as_deref(),
             &mut warnings,
         )?;
+        let engine = format!("{base}/engine.json");
+        let profile = audio.profiles.get(car.as_str());
+        let audio_complete = profile.is_some_and(|p| p.layers.iter().any(|l| !l.loops.is_empty()));
+        if let Some(profile) = profile {
+            warnings.extend(profile.warnings.iter().map(|w| format!("engine profile: {w}")));
+            write_json(&pack.join(&engine), &serde_json::to_value(profile)?)?;
+        }
+        if !audio_complete {
+            incomplete_audio.push(car.clone());
+        }
         warnings.sort();
         warnings.dedup();
         warning_count += warnings.len();
         let manifest = format!("{base}/car.json");
-        write_json(
-            &pack.join(&manifest),
-            &json!({
-                "id":car, "paths_relative_to":"package root", "models":models,
-                "source":format!("{base}/source.zip"), "assembly":format!("{base}/assembly.json"),
-                "shared_visual_sources":shared, "audio":sound, "warnings":warnings
-            }),
-        )?;
-        manifests.push(json!({"id":car, "manifest":manifest, "warnings":warnings.len()}));
+        let mut car_json = json!({
+            "$schema":"schema/car.schema.json",
+            "id":car, "paths_relative_to":"package root", "models":models,
+            "assembly":format!("{base}/assembly.json"),
+            "engine":profile.map(|_| engine.clone()), "audio_complete":audio_complete,
+            "shared_visual_sources":shared, "audio":sound,
+            "warnings":warnings.iter().map(|w| structured_warning(w)).collect::<Vec<_>>()
+        });
+        if options.source_zip {
+            car_json["source"] = json!(format!("{base}/source.zip"));
+        }
+        if let Some(glb) = glb {
+            car_json["glb"] = json!(glb);
+        }
+        write_json(&pack.join(&manifest), &car_json)?;
+        manifests.push(json!({"id":car, "manifest":manifest, "warnings":warnings.len(), "audio_complete":audio_complete}));
         fs::remove_dir_all(extracted)?;
     }
     audio.finish_indexes(&pack)?;
+    for (name, text) in SCHEMAS {
+        let path = pack.join("schema").join(name);
+        fs::create_dir_all(path.parent().unwrap())?;
+        fs::write(path, text)?;
+    }
     write_json(
         &pack.join("manifest.json"),
         &json!({
-            "format":"fh6-car-mod-pack", "version":1, "cars":manifests, "warning_count":warning_count + audio.warnings, "audio":{
+            "$schema":"schema/manifest.schema.json",
+            "format":"fh6-car-mod-pack", "version":PACK_VERSION,
+            "exporter":{
+                "name":"fh6-car-extractor", "version":env!("CARGO_PKG_VERSION"),
+                "build":crate::BUILD_ID, "audio_decoder":crate::AUDIO_DECODER_ID
+            },
+            "preflight":{
+                "audio_reader":reader_state, "audio_complete":incomplete_audio.is_empty(),
+                "incomplete_audio":incomplete_audio
+            },
+            "options":{"source_zip":options.source_zip, "glb":options.glb},
+            "cars":manifests, "warning_count":warning_count + audio.warnings, "audio":{
                 "unique_sources":audio.sources.len(), "wav_count":audio.wavs, "unavailable_clip_count":audio.unavailable
             }
         }),
@@ -435,6 +565,8 @@ pub fn export_mod_pack(
         wavs: audio.wavs,
         unavailable_clips: audio.unavailable,
         warnings: warning_count + audio.warnings,
+        incomplete_audio,
+        reader_installed,
     })
 }
 
@@ -554,6 +686,40 @@ mod tests {
             assert_eq!(ids, expected);
             assert_eq!(index["clips"][0]["role"], "idle");
         }
+        // Each car gets an engine profile that names every field its schema requires.
+        let schema: Value = serde_json::from_str(SCHEMAS[2].1).unwrap();
+        for car in ["Car_A", "Car_B"] {
+            let profile = serde_json::to_value(&cache.profiles[car]).unwrap();
+            for key in schema["required"].as_array().unwrap() {
+                assert!(profile.get(key.as_str().unwrap()).is_some(), "{car} engine.json lacks {key}");
+            }
+            assert_eq!(profile["paths_relative_to"], "package root");
+        }
+    }
+
+    #[test]
+    fn schemas_are_valid_json_with_required_fields() {
+        for (name, text) in SCHEMAS {
+            let schema: Value = serde_json::from_str(text).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(schema["required"].as_array().is_some_and(|r| !r.is_empty()), "{name}");
+            for key in schema["required"].as_array().unwrap() {
+                assert!(schema["properties"].get(key.as_str().unwrap()).is_some(), "{name}: {key} undocumented");
+            }
+        }
+        let manifest: Value = serde_json::from_str(SCHEMAS[0].1).unwrap();
+        assert_eq!(manifest["properties"]["version"]["const"], PACK_VERSION);
+    }
+
+    #[test]
+    fn warnings_carry_a_code_and_severity() {
+        let w = structured_warning("No playable engine RPM layer");
+        assert_eq!((w["code"].as_str(), w["severity"].as_str()), (Some("audio.engine_missing"), Some("error")));
+        assert_eq!(structured_warning("Missing shared archive x.zip")["code"], "visual.shared_missing");
+        assert_eq!(structured_warning("EngineSynth/Main.zip: not decoded")["code"], "audio.decode");
+        assert_eq!(structured_warning("Burbles: no separate FMOD bank found for X")["code"], "audio.reference");
+        assert_eq!(structured_warning("body.modelbin mesh 3: bad index")["code"], "visual.mesh");
+        assert_eq!(structured_warning("something odd")["code"], "general");
+        assert_eq!(structured_warning("something odd")["message"], "something odd");
     }
 
     #[test]
@@ -568,7 +734,7 @@ mod tests {
         let dest = fixture.0.join("out");
         let run = |cars: &[&str], path: &Path| {
             let ids = cars.iter().map(|id| id.to_string()).collect::<Vec<_>>();
-            export_mod_pack(&install, &work, &ids, path, |_| {})
+            export_mod_pack(&install, &work, &ids, path, &PackOptions::default(), |_| {})
         };
         assert!(run(&[], &dest).is_err());
         assert!(matches!(

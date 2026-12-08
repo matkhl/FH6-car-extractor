@@ -20,7 +20,7 @@ use symphonia::core::{
     audio::SampleBuffer, errors::Error as MediaError, io::MediaSourceStream, probe::Hint,
 };
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DecodedAudio {
     pub clips: Vec<AudioClip>,
     pub unavailable: Vec<UnavailableClip>,
@@ -29,14 +29,14 @@ pub struct DecodedAudio {
     pub track_lists: Vec<TrackList>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UnavailableClip {
     pub source_member: String,
     pub role: String,
     pub rpm: Option<u32>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AudioClip {
     /// Path relative to this source's clip directory.
     pub file: String,
@@ -56,6 +56,12 @@ pub struct AudioClip {
     /// Four-stroke engine cycles in a whole seamless loop, from the authored throttle table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cycles: Option<u32>,
+}
+
+/// The local reader for encrypted EngineSynth archives, if one is installed.
+/// Without it, engine loops in encrypted archives stay undecoded.
+pub fn audio_reader() -> Result<Option<std::path::PathBuf>> {
+    extractor::executable()
 }
 
 /// Read a stock EngineSynth ZIP or a Studio sample bank. Loose WAVs must match

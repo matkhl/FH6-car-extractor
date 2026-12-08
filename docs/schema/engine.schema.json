@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fh6-car-mod-pack/engine.schema.json",
+  "title": "FH6 engine profile",
+  "description": "cars/<id>/engine.json: everything needed to play the car's stock engine. Each loop holds a whole number of four-stroke cycles, so all loops of a layer can share one engine phase: play a loop at rate control/rpm and one cycle lasts frames/cycles frames.",
+  "type": "object",
+  "required": ["format", "version", "build", "car", "paths_relative_to", "idle_rpm", "redline_rpm", "rpm_scalar", "aspiration", "gearing", "layers", "one_shots", "properties", "warnings"],
+  "$defs": {
+    "clip": {
+      "type": "object",
+      "required": ["file", "sample_rate", "channels", "frames", "peak"],
+      "properties": {
+        "file": { "type": "string" },
+        "sample_rate": { "type": "integer" },
+        "channels": { "type": "integer" },
+        "frames": { "type": "integer" },
+        "peak": { "type": "number" }
+      }
+    }
+  },
+  "properties": {
+    "format": { "const": "fh6-engine-profile" },
+    "version": { "const": 1 },
+    "build": { "type": "string" },
+    "car": { "type": "string" },
+    "paths_relative_to": { "type": "string" },
+    "idle_rpm": { "type": ["number", "null"] },
+    "redline_rpm": { "type": ["number", "null"] },
+    "rpm_scalar": { "type": "number", "description": "Multiply engine RPM by this before choosing recordings." },
+    "aspiration": { "type": ["string", "null"] },
+    "gearing": {
+      "type": ["object", "null"],
+      "required": ["final_drive", "reverse", "forward", "shift_seconds"],
+      "properties": {
+        "final_drive": { "type": "number" },
+        "reverse": { "type": "number" },
+        "forward": { "type": "array", "items": { "type": "number" } },
+        "shift_seconds": { "type": "number" }
+      }
+    },
+    "layers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["channel", "source", "control", "control_factor", "master_volume", "min_rpm", "max_rpm", "rpm_smoothing", "curves", "gear_crack", "loops", "sweeps"],
+        "properties": {
+          "channel": { "type": "string" },
+          "source": { "type": "string" },
+          "control": { "enum": ["EngineRPM", "TransmissionRPM", "TurboRPM"] },
+          "control_factor": { "type": "number" },
+          "master_volume": { "type": "number" },
+          "min_rpm": { "type": "number" },
+          "max_rpm": { "type": "number" },
+          "rpm_smoothing": { "type": ["number", "null"] },
+          "curves": {
+            "type": "object",
+            "additionalProperties": { "type": "array", "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 } }
+          },
+          "gear_crack": { "type": ["object", "null"] },
+          "loops": {
+            "type": "array",
+            "items": {
+              "allOf": [{ "$ref": "#/$defs/clip" }],
+              "required": ["band", "rpm", "cycles"],
+              "properties": {
+                "band": { "enum": ["idle", "acceleration", "deceleration"] },
+                "rpm": { "type": "number" },
+                "cycles": { "type": "integer", "minimum": 1 }
+              }
+            }
+          },
+          "sweeps": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "one_shots": { "type": "object", "additionalProperties": { "type": "array", "items": { "$ref": "#/$defs/clip" } } },
+    "properties": { "type": "object", "additionalProperties": { "type": "string" } },
+    "warnings": { "type": "array", "items": { "type": "string" } }
+  }
+}
