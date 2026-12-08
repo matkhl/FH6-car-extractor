@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AudioFramework Condition="'$(AudioFramework)' == ''">net8.0</AudioFramework>
+    <TargetFramework>$(AudioFramework)</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>fh6-audio-extract</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="FH6LocalCrypto.Runtime">
+      <HintPath>FH6LocalCrypto.Runtime.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>
