@@ -96,7 +96,7 @@ pub struct CarAudio {
 type Attributes = BTreeMap<String, String>;
 
 /// Read element attributes from these attribute-only configuration formats.
-fn visit_xml(path: &Path, root: &str, mut visit: impl FnMut(&str, Attributes)) -> Result<()> {
+pub(crate) fn visit_xml(path: &Path, root: &str, mut visit: impl FnMut(&str, Attributes)) -> Result<()> {
     let xml = fs::read_to_string(path)?;
     let mut reader = Reader::from_str(&xml);
     let mut depth = 0usize;

@@ -15,6 +15,8 @@ pub struct TrackList {
 pub(super) struct Binding {
     pub role: String,
     pub rpm: Option<u32>,
+    /// Four-stroke cycles in the whole loop, from the table's last column.
+    pub cycles: Option<u32>,
     pub table: String,
 }
 
@@ -52,12 +54,14 @@ pub(super) fn read_table(
             _ => continue,
         };
         let Some(member) = row.next() else { continue };
+        let cycles = row.next().and_then(|value| value.parse::<u32>().ok()).filter(|&n| n > 0);
         bindings
             .entry(member.to_ascii_lowercase())
             .or_default()
             .push(Binding {
                 role,
                 rpm,
+                cycles,
                 table: file.to_owned(),
             });
     }
@@ -100,6 +104,7 @@ mod tests {
         let binding = &bindings["acc_01_dec_6796_adpcm.wav"][0];
         assert_eq!(binding.role, "deceleration");
         assert_eq!(binding.rpm, Some(6796));
+        assert_eq!(binding.cycles, Some(60));
         assert_eq!(bindings["unmarked.wav"][0].role, "deceleration_sweep");
     }
 }

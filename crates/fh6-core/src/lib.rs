@@ -13,6 +13,7 @@ pub mod audio_decode;
 pub mod mod_pack;
 pub mod mod_assets;
 pub mod config;
+pub mod engine_profile;
 pub mod export;
 pub mod extract;
 pub mod grub;
@@ -58,4 +59,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// Fingerprint of this exporter's sources, recorded in caches and export packs.
 pub const BUILD_ID: &str = env!("FH6_BUILD_ID");
+
+/// Fingerprint of the audio decoder sources. Decoded audio caches are keyed by it.
+pub const AUDIO_DECODER_ID: &str = env!("FH6_AUDIO_DECODER_ID");
 

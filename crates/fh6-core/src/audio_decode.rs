@@ -53,6 +53,9 @@ pub struct AudioClip {
     pub source_crc32: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub track_lists: Vec<String>,
+    /// Four-stroke engine cycles in a whole seamless loop, from the authored throttle table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycles: Option<u32>,
 }
 
 /// Read a stock EngineSynth ZIP or a Studio sample bank. Loose WAVs must match
@@ -220,6 +223,10 @@ fn decode_engine(source: &Path, out: &Path, loose_root: Option<&Path>) -> Result
             }
             member.rpm = binding.rpm;
         }
+        let cycles = tagged
+            .iter()
+            .find(|b| b.rpm == member.rpm && b.cycles.is_some())
+            .and_then(|b| b.cycles);
         let Some(bytes) = read(index, entry, &mut result.warnings) else {
             result.unavailable.push(member);
             continue;
@@ -230,6 +237,7 @@ fn decode_engine(source: &Path, out: &Path, loose_root: Option<&Path>) -> Result
             clip.source_crc32 = Some(entry.crc32);
             clip.track_lists = tagged.iter().map(|b| b.table.clone()).collect();
             clip.track_lists.dedup();
+            clip.cycles = cycles;
         }
     }
     match extraction.into_inner() {
@@ -373,6 +381,7 @@ fn save_decoded(
         peak_pcm16,
         source_crc32: None,
         track_lists: Vec::new(),
+        cycles: None,
     });
     Ok(())
 }
@@ -473,6 +482,7 @@ mod tests {
         assert_eq!(clip.peak_pcm16, Some(2038));
         assert_eq!(clip.source_crc32, Some(crc32fast::hash(&wave)));
         assert_eq!(clip.track_lists, [result.track_lists[0].file.clone()]);
+        assert_eq!(clip.cycles, Some(60));
         assert!(result
             .warnings
             .iter()

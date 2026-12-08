@@ -31,6 +31,15 @@ fn main() {
     }
     let id = hasher.finalize().to_hex();
     println!("cargo:rustc-env=FH6_BUILD_ID={}", &id[..12]);
+    let mut decoder = blake3::Hasher::new();
+    for file in files.iter().filter(|f| {
+        f.strip_prefix(root.join("src"))
+            .is_ok_and(|r| r.starts_with("audio_decode") || r.starts_with("audio_decode.rs"))
+    }) {
+        let bytes = std::fs::read(file).unwrap_or_default();
+        decoder.update(&bytes.into_iter().filter(|&b| b != 13).collect::<Vec<u8>>());
+    }
+    println!("cargo:rustc-env=FH6_AUDIO_DECODER_ID={}", &decoder.finalize().to_hex()[..12]);
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=Cargo.toml");
 }
