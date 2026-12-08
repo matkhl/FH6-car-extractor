@@ -55,3 +55,7 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// Fingerprint of this exporter's sources, recorded in caches and export packs.
+pub const BUILD_ID: &str = env!("FH6_BUILD_ID");
+
