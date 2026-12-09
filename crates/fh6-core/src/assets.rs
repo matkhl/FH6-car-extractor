@@ -61,6 +61,10 @@ pub struct MeshAsset {
     pub uvs1: Vec<[f32; 2]>,
     #[serde(default)]
     pub ao_uvs: Vec<[f32; 2]>,
+    /// The game's own tangents for UV set 0 and 1 in car space: unit xyz along +u,
+    /// and w = ±1 with `dP/dv ≈ w · (normal × tangent)`. Empty when the mesh has none.
+    #[serde(default)]
+    pub tangents: [Vec<[f32; 4]>; 2],
     pub indices: Vec<u32>,
 }
 
@@ -93,6 +97,9 @@ impl MeshAsset {
         compact(&mut self.uvs, &remap);
         compact(&mut self.uvs1, &remap);
         compact(&mut self.ao_uvs, &remap);
+        for set in &mut self.tangents {
+            compact(set, &remap);
+        }
         for index in &mut self.indices {
             *index = remap[*index as usize];
         }
@@ -418,6 +425,7 @@ pub(crate) fn parse_model_with(
             (_, Some(ns)) => ns,
             (_, None) => vec![[0.0, 1.0, 0.0]; positions.len()],
         };
+        let tangents = [0, 1].map(|set| game_tangents(&data, set, global.as_ref(), &normals));
         let uvs: Vec<[f32; 2]> = data
             .uvs(0)
             .unwrap_or_else(|| vec![[0.0, 0.0]; positions.len()]);
@@ -447,12 +455,43 @@ pub(crate) fn parse_model_with(
             // CarLightScenario's vertex shader forwards TEXCOORD2 to the
             // pixel shader's per-model AO atlas sampler after UV decompression.
             ao_uvs: data.uvs(2).unwrap_or_default(),
+            tangents,
             indices,
         };
         emit(&mut assets.meshes, parsed, &data);
     }
     let spindle = model.skeleton.bones.iter().position(|b| b.name.eq_ignore_ascii_case("spindle"))?;
     Some([globals[spindle][12], globals[spindle][13], globals[spindle][14]])
+}
+
+/// A mesh's stored `TANGENT<set>` in car space. The 10-bit components hold the
+/// tangent along +u; the upper bit of the 2-bit field is set when the UV layout is
+/// right-handed against the normal (`dP/dv` along `normal × tangent`). Measured
+/// on two cars, 97–99.9% of stored tangents agree with their UV gradients.
+fn game_tangents(
+    data: &forzatech_formats::modelbin::MeshData<'_>,
+    set: u32,
+    global: Option<&[f32; 16]>,
+    normals: &[[f32; 3]],
+) -> Vec<[f32; 4]> {
+    let Some(raw) = data.tangents(set) else { return Vec::new() };
+    if raw.len() != normals.len() {
+        return Vec::new();
+    }
+    // A mirrored UV scale or bone flips the frame's handedness.
+    let [_, us, _, vs] = data.mesh.uv_transforms.get(set as usize).copied().unwrap_or([0., 1., 0., 1.]);
+    let det = global.map_or(1.0, |m| {
+        m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8])
+    });
+    let flip_u = if us < 0.0 { -1.0 } else { 1.0 };
+    let flip_w = flip_u * vs.signum() * det.signum();
+    raw.iter()
+        .map(|&[x, y, z, bits]| {
+            let t = global.map_or([x, y, z], |m| transform_dir(m, [x, y, z]));
+            let w = if bits >= 2.0 { 1.0 } else { -1.0 };
+            [t[0] * flip_u, t[1] * flip_u, t[2] * flip_u, w * flip_w]
+        })
+        .collect()
 }
 
 /// Read `carLocator_wheel*` positions from a car's `Locators.xml`, if present.

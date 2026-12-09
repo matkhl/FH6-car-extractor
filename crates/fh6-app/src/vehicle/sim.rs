@@ -70,7 +70,7 @@ fn torque(n: f32) -> f32 {
 // Raw first-gear pull; traction caps it, so the upper gears set the pace.
 const FIRST_GEAR_ACCEL: f32 = 13.0;
 const TRACTION: f32 = 9.5;
-const MAX_LATERAL: f32 = 9.0;
+const MAX_LATERAL: f32 = 13.0;
 const LOCK: f32 = 0.6;
 
 #[derive(Clone, Debug)]
@@ -319,7 +319,7 @@ impl Vehicle {
 
         // Steering, limited by grip at speed and returned to centre when released.
         let wanted = input.steer.clamp(-1.0, 1.0) * self.steer_limit();
-        let rate = if input.steer.abs() > 0.01 { 6.0 } else { 9.0 };
+        let rate = if input.steer.abs() > 0.01 { 11.0 } else { 14.0 };
         self.steer += (wanted - self.steer) * (1.0 - (-dt * rate).exp());
         self.steer = self.steer.clamp(-self.steer_limit(), self.steer_limit());
         let yaw_rate = self.speed / self.spec.wheelbase * self.steer.tan();

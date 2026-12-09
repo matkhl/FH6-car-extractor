@@ -194,9 +194,10 @@ fn drive(
 fn body_motion(time: Res<Time>, car: Res<Car>, loaded: Res<LoadedCar>, mut pose: ResMut<BodyPose>) {
     let dt = time.delta_secs().min(0.05);
     // Nose dives under braking and lifts under power; the body rolls out of the turn.
-    let pitch_target = (car.sim.accel * 0.0035).clamp(-0.035, 0.035);
-    let roll_target = (car.sim.lateral * 0.0045).clamp(-0.04, 0.04);
-    let (omega, zeta) = (9.0, 0.55);
+    // About a degree at full effort, like a stiff sports-car setup.
+    let pitch_target = (car.sim.accel * 0.0012).clamp(-0.015, 0.015);
+    let roll_target = (car.sim.lateral * 0.0014).clamp(-0.018, 0.018);
+    let (omega, zeta) = (13.0, 0.8);
     let pose = pose.as_mut();
     for (angle, rate, target) in [
         (&mut pose.pitch, &mut pose.pitch_rate, pitch_target),

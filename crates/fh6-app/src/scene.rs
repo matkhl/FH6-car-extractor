@@ -101,6 +101,29 @@ fn hash(x: u32, y: u32) -> f32 {
 }
 
 /// Fine asphalt grain with a few larger patches.
+/// Thin flat strips along X and Z every `spacing` metres, within ±`extent`.
+fn grid_mesh(extent: f32, spacing: f32, width: f32, y: f32) -> Mesh {
+    let (mut positions, mut indices) = (Vec::new(), Vec::new());
+    let count = (extent / spacing) as i32;
+    let mut quad = |a: [f32; 2], b: [f32; 2], c: [f32; 2], d: [f32; 2]| {
+        let base = positions.len() as u32;
+        positions.extend([a, b, c, d].map(|[x, z]| [x, y, z]));
+        indices.extend([base, base + 2, base + 1, base, base + 3, base + 2]);
+    };
+    let h = width * 0.5;
+    for i in -count..=count {
+        let p = i as f32 * spacing;
+        quad([-extent, p - h], [extent, p - h], [extent, p + h], [-extent, p + h]);
+        quad([p - h, -extent], [p + h, -extent], [p + h, extent], [p - h, extent]);
+    }
+    let n = positions.len();
+    Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 1.0, 0.0]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32, 0.0]; n])
+        .with_inserted_indices(bevy::mesh::Indices::U32(indices))
+}
+
 fn asphalt() -> Image {
     const N: u32 = 256;
     let mut data = Vec::with_capacity((N * N * 4) as usize);
@@ -203,6 +226,17 @@ fn setup(
         ..default()
     });
     commands.spawn((OutdoorOnly, Mesh3d(meshes.add(Plane3d::default().mesh().size(800.0, 800.0))), MeshMaterial3d(ground)));
+    // A grid over road and verge for judging distance and speed: 5 m lines, heavier
+    // every 25 m. It lies just above the asphalt and below the painted markings.
+    for (spacing, width, shade) in [(5.0, 0.05, 0.15), (25.0, 0.12, 0.22)] {
+        let lines = materials.add(StandardMaterial {
+            base_color: Color::srgb(shade, shade * 1.03, shade * 0.95),
+            perceptual_roughness: 0.95,
+            ..default()
+        });
+        let y = ROAD_HEIGHT + if spacing > 10.0 { 0.0012 } else { 0.0008 };
+        commands.spawn((OutdoorOnly, Mesh3d(meshes.add(grid_mesh(250.0, spacing, width, y))), MeshMaterial3d(lines)));
+    }
     let road_texture = images.add(asphalt());
     let road = materials.add(StandardMaterial {
         base_color_texture: Some(road_texture),
@@ -223,7 +257,7 @@ fn setup(
     });
     let edge = meshes.add(Plane3d::default().mesh().size(0.15, 600.0));
     for x in [-5.6, 5.6] {
-        commands.spawn((OutdoorOnly, Mesh3d(edge.clone()), MeshMaterial3d(paint.clone()), Transform::from_xyz(x, ROAD_HEIGHT + 0.002, 0.0)));
+        commands.spawn((OutdoorOnly, Mesh3d(edge.clone()), MeshMaterial3d(paint.clone()), Transform::from_xyz(x, ROAD_HEIGHT + 0.0025, 0.0)));
     }
     let dash = meshes.add(Plane3d::default().mesh().size(0.12, 3.0));
     for i in -50..50 {
@@ -231,7 +265,7 @@ fn setup(
             OutdoorOnly,
             Mesh3d(dash.clone()),
             MeshMaterial3d(paint.clone()),
-            Transform::from_xyz(0.0, ROAD_HEIGHT + 0.002, i as f32 * 6.0),
+            Transform::from_xyz(0.0, ROAD_HEIGHT + 0.0025, i as f32 * 6.0),
         ));
     }
 

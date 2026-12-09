@@ -198,7 +198,7 @@ mod tests {
             normals: vec![],
             uvs: vec![],
             uvs1: vec![],
-            ao_uvs: vec![],
+            ao_uvs: vec![], tangents: Default::default(),
             indices: vec![],
         };
         rig.joints[0] = Some(Joint {

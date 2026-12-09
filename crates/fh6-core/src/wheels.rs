@@ -436,6 +436,11 @@ fn fit_shape(mesh: &mut MeshAsset, raw: &MeshData<'_>, size: Size, tire: bool) {
             if tire {
                 p[0] *= size.width;
                 n[0] /= size.width;
+                for set in &mut mesh.tangents {
+                    if let Some(t) = set.get_mut(i) {
+                        t[0] *= size.width;
+                    }
+                }
             } else {
                 p[0] += RIM_INSET;
             }
@@ -449,6 +454,11 @@ fn fit_shape(mesh: &mut MeshAsset, raw: &MeshData<'_>, size: Size, tire: bool) {
             for (k, scale) in [sx, sr, sr].into_iter().enumerate() {
                 p[k] *= scale;
                 n[k] /= scale;
+                for set in &mut mesh.tangents {
+                    if let Some(t) = set.get_mut(i) {
+                        t[k] *= scale;
+                    }
+                }
             }
         }
     }
@@ -466,6 +476,13 @@ fn place(mesh: &mut MeshAsset, transform: &[f32; 16], wheel: &Wheel, rotates: bo
         } else {
             [0., 1., 0.]
         };
+    }
+    let det = transform[0] * (transform[5] * transform[10] - transform[6] * transform[9])
+        - transform[1] * (transform[4] * transform[10] - transform[6] * transform[8])
+        + transform[2] * (transform[4] * transform[9] - transform[5] * transform[8]);
+    for t in mesh.tangents.iter_mut().flatten() {
+        let v = transform_dir(transform, [t[0], t[1], t[2]]);
+        *t = [v[0], v[1], v[2], t[3] * det.signum()];
     }
     mesh.bone = Some(format!(
         "{}{}",
@@ -497,7 +514,7 @@ fn fallback(
         normals: vec![],
         uvs: vec![],
         uvs1: vec![],
-        ao_uvs: vec![],
+        ao_uvs: vec![], tangents: Default::default(),
         indices: vec![],
     };
     const SEGMENTS: usize = 64;

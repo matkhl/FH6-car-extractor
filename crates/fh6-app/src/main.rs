@@ -125,7 +125,24 @@ fn arg(args: &[String], flag: &str) -> Option<String> {
     args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned()
 }
 
+/// Started from Explorer, the app owns a console window of its own: close it.
+/// Started from a terminal, keep printing there (`--render-audio` reports to it).
+#[cfg(windows)]
+fn hide_own_console() {
+    use windows_sys::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
+    let mut ids = [0u32; 2];
+    // SAFETY: the buffer holds `ids.len()` process ids.
+    if unsafe { GetConsoleProcessList(ids.as_mut_ptr(), ids.len() as u32) } == 1 {
+        // SAFETY: detaching from a console only affects this process.
+        unsafe { FreeConsole() };
+    }
+}
+
 fn main() {
+    #[cfg(windows)]
+    if !std::env::args().any(|a| a == "--render-audio") {
+        hide_own_console();
+    }
     let config_path = Config::default_path();
     let mut config = Config::load(&config_path).unwrap_or_default();
     let install = config
@@ -174,6 +191,11 @@ fn main() {
         scene::Environment::ALL.into_iter().find(|v| v.label().eq_ignore_ascii_case(&e))
     });
     let screenshot = arg(&args, "--screenshot").map(PathBuf::from);
+    // With --screenshot: resize the window part-way through, to check layout after a resize.
+    let resize = arg(&args, "--resize").and_then(|s| {
+        let (w, h) = s.split_once('x')?;
+        Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))
+    });
 
     let mut app = App::new();
     app.add_plugins(
@@ -183,6 +205,7 @@ fn main() {
                 primary_window: Some(Window {
                     title: "FH6 Car Extractor".into(),
                     resolution: WindowResolution::new(1600, 960),
+                    resize_constraints: bevy::window::WindowResizeConstraints { min_width: 960.0, min_height: 600.0, ..default() },
                     ..default()
                 }),
                 ..default()
@@ -204,7 +227,9 @@ fn main() {
         app.world_mut().resource_mut::<scene::SceneSettings>().environment = env;
     }
     if let Some(path) = screenshot {
-        app.insert_resource(AutoShot { path, frames: 0 }).add_systems(Update, auto_screenshot);
+        // The file is replaced; its appearance is how the run knows the save finished.
+        let _ = std::fs::remove_file(&path);
+        app.insert_resource(AutoShot { path, frames: 0, resize }).add_systems(Update, auto_screenshot);
     }
     app.run();
 }
@@ -214,7 +239,9 @@ fn main() {
 fn spawn_ui_camera(mut commands: Commands) {
     commands.spawn((
         Camera2d,
-        Camera { order: 1, clear_color: ClearColorConfig::None, ..default() },
+        // Clear to transparent every frame: Bevy alpha-blends this camera over the 3D
+        // view, and an uncleared texture would keep old panels after a resize.
+        Camera { order: 1, clear_color: ClearColorConfig::Custom(Color::NONE), ..default() },
         Msaa::Off,
         // The 3D view below is already tonemapped.
         Tonemapping::None,
@@ -303,6 +330,7 @@ fn run_extractions(mut state: ResMut<AppState>, mut jobs: ResMut<Extractions>) {
 struct AutoShot {
     path: PathBuf,
     frames: u32,
+    resize: Option<(u32, u32)>,
 }
 
 /// Save one screenshot once the car has settled, then quit.
@@ -312,7 +340,15 @@ fn auto_screenshot(
     state: Res<AppState>,
     job: Res<loading::PreviewJob>,
     mut exit: MessageWriter<AppExit>,
+    mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
 ) {
+    if shot.frames == 0 {
+        if let (Some((w, h)), Ok(mut window)) = (shot.resize, windows.single_mut()) {
+            if window.resolution.physical_width() != w {
+                window.resolution.set_physical_resolution(w, h);
+            }
+        }
+    }
     let waiting = state.preview_request.is_some() || job.loading.is_some();
     if waiting || (state.preview_loaded.is_some() && !state.status.ends_with("ready")) {
         return;
@@ -321,7 +357,8 @@ fn auto_screenshot(
     if shot.frames == 240 {
         commands.spawn(Screenshot::primary_window()).observe(save_to_disk(shot.path.clone()));
     }
-    if shot.frames == 300 {
+    // Saving finishes asynchronously; quit once the file is there.
+    if shot.frames >= 300 && (shot.path.exists() || shot.frames >= 1200) {
         exit.write(AppExit::Success);
     }
 }

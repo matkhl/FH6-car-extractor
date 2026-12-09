@@ -37,6 +37,7 @@ Last updated: 2026-12-09
 13. Rendered the GT3 RS and NSX Type S test drives and RPM sweeps offline through the preview synth. Neither has clicks in the engine loops or road noise, and neither clips. Before waveform alignment, several neighbouring loops were anti-correlated: Exhaust 3612↔4218 RPM on the GT3 RS measured −0.94. Their crossfades dipped by up to 5.3 dB. After alignment, every engine and exhaust pair correlates positively. The GT3 RS sweep stays within 2.7 dB of its trend and passes. The NSX stays within 2.6 dB on load. Off load it dips 3.8 dB at about 1660 RPM, against a 3.0 dB limit. Its 1707 RPM decel recording dips 2.9 dB on its own.
 14. The vehicle model on GT3 RS gearing reaches 100 km/h in about 3.3 s and 200 km/h in about 10 s.
 15. Exported the GT3 RS and NSX Type S as a version 2 pack with `--glb`. Both cars have `audio_complete`, every loop file named by `engine.json` exists, and the reader preflight reads `installed`.
+16. The game stores a tangent set per UV set (`TANGENT0`–`TANGENT2`, 10:10:10:2). On the GT3 RS and NSX Type S, 97–99.9% of them run along +u of their UV set, and the top bit of the 2-bit field gives the handedness. The exporter writes them for every normal-mapped draw, through bone, wheel-fit and material UV transforms. In the GT3 RS LOD0 GLB, 99.8% follow +u of the normal map's UVs and 99.9% match the handedness Bevy's MikkTSpace gives. Meshes without a stored set get tangents from their UV gradients.
 
 The Mustang archive inventory contains 185 entries, including the Work Emotion rim model. The rubber tire model comes from the shared `tire_semi_slick_FE.zip` archive. The car ZIP inventory is recorded in REA evidence `ev_8487481fdba79631108bbde4895aec83898c37d8b63c7d7ac372a9a20f4ae01b`.
 
@@ -46,7 +47,6 @@ The Mustang archive inventory contains 185 entries, including the Work Emotion r
 - Paint uses the first manufacturer preset and its named paint zones on the stock car. The converter represents flake color and coverage as an averaged reflection under the clearcoat. Individual flakes, selectable palettes, custom liveries and the full set of paint shaders remain open.
 - Exterior lamp materials support headlight, running/DRL and brake states. Reverse lights, indicators, hazard timing and fog lights remain open. The daylight and dusk inspection scenes use representative game emissive settings. The road lights use the authored patterns with an estimated peak intensity. View-dependent lens distortion, indirect glow on surrounding bodywork and per-car exposure calibration remain open. Standalone GLBs start with the lamps off and include material channel metadata for other viewers.
 - Dynamic tire wear remains open.
-- glTF importers generate tangent space for normal-mapped draws. The Khronos validator flagged this as a portability warning in the two-car export.
 - Cars can share starter and effect banks. Trace a WAV through its bank index to the car manifest for the XML assignment and available stock-equipment or animation evidence. The preview plays the cycle-locked loops with an automatic gearbox. The authored granular sweeps are not decoded. Binding the sounds in a target game remains integration work.
 - The vehicle model is calibrated for feel, not per-car performance: every car pulls like a sports car in its lower gears. Torque curves and masses are not read from the game.
 - Warning codes are assigned from the message text. New message wording can fall back to `general`.
@@ -60,5 +60,5 @@ The Mustang archive inventory contains 185 entries, including the Work Emotion r
 
 1. Extend paint shader coverage and decode the remaining exterior signal and reverse-light states.
 2. Reverse the `Mojo` serializer in `forzahorizon6.exe`; export real clips.
-3. Decode the authored granular sweeps, and generate tangents in the exporter.
+3. Decode the authored granular sweeps.
 4. Exercise full model conversion across the catalog and extend shared shader coverage for traffic vehicles.

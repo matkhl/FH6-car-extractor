@@ -15,6 +15,9 @@ serde = { version = "1", features = ["derive"] }
 half = "2.7.1"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_System_Console"] }
+
 [dev-dependencies]
 rodio = { version = "0.22.2", default-features = false }
 hound = "3.5.1"

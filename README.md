@@ -38,7 +38,14 @@ sounds** out of the shipped data, convert them into open formats, and make them:
 
 ## Preview and export
 
-Launch the Bevy preview with a specific car and road LOD.
+Build the release app into `bin\`, then start `bin\FH6-Car-Extractor.exe` from
+Explorer or a terminal. The script also copies the `export_mod_pack.exe` command-line exporter.
+
+```powershell
+.\build.ps1
+```
+
+During development, launch the preview with a specific car and road LOD.
 
 ```powershell
 cargo run -p fh6-app -- --preview FOR_MustangGT390FE_68 --lod 1
@@ -59,6 +66,7 @@ Omit the LOD for showroom detail.
 
 The preview also accepts `--env day|dusk|night|studio` and `--screenshot <png>`. With
 `--screenshot` it saves one image once the car has loaded, then exits.
+`--resize <W>x<H>` resizes the window first, to check the layout.
 
 ### Export selected cars for a mod
 
@@ -88,7 +96,7 @@ Open `manifest.json` to find each vehicle's `car.json`. The manifest records:
 
 | Asset | Where to start |
 |---|---|
-| Editable geometry and materials | Import one `cars/<id>/models/*.gltf` at a time. Each authored stock detail level has its own model. Keep the sibling binary buffer and the shared `textures/` folder beside it. |
+| Editable geometry and materials | Import one `cars/<id>/models/*.gltf` at a time. Normal-mapped draws carry the game's own tangents (MikkTSpace convention), so normal maps shade as authored without regenerating tangents. Each authored stock detail level has its own model. Keep the sibling binary buffer and the shared `textures/` folder beside it. |
 | Assembly and lights | `cars/<id>/assembly.json` describes the car-space axes, seats, attachment matrices, wheel pivots, tire fitment and light projectors. Beam mask paths are relative to that file. |
 | Quick viewing | `cars/<id>/models/<id>.glb`, when exported with `--glb`, opens in any glTF viewer. |
 | Source artwork and animation | `shared/visual/` contains resolved shared material, shader, texture and tire sources for the exported models. `cars/<id>/source.zip` preserves the full local car archive when exported with `--source-zip`. |

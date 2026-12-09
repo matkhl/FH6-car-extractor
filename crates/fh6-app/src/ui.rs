@@ -135,8 +135,11 @@ fn ui(
 
     let mut root = egui::Ui::new(ctx.clone(), "root_ui".into(), egui::UiBuilder::new().max_rect(ctx.viewport_rect()));
 
+    // Side panels share the width with the 3D view and never squeeze it below a third.
+    let width = ctx.viewport_rect().width();
+    let side_max = (width * 0.33).max(200.0);
     egui::Panel::top("toolbar").show(&mut root, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.strong("FH6 Car Extractor");
             ui.separator();
             ui.label("LOD");
@@ -163,12 +166,15 @@ fn ui(
             if ui.button("Frame").on_hover_text("F").clicked() {
                 rig.frame();
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("⚙ Settings").clicked() {
-                    view.settings_open = true;
-                }
-                ui.toggle_value(&mut view.hints, "Controls").on_hover_text("H");
-            });
+            // Right-align when there is room; wrap onto a second row when there is not.
+            let spare = ui.available_size_before_wrap().x - 240.0;
+            if spare > 0.0 {
+                ui.add_space(spare);
+            }
+            ui.toggle_value(&mut view.hints, "Controls").on_hover_text("H");
+            if ui.button("⚙ Settings").clicked() {
+                view.settings_open = true;
+            }
         });
     });
 
@@ -189,11 +195,11 @@ fn ui(
         });
     });
 
-    egui::Panel::left("library").resizable(true).default_size(290.0).show(&mut root, |ui| {
+    egui::Panel::left("library").resizable(true).default_size(290.0).size_range(200.0..=side_max).show(&mut root, |ui| {
         library(ui, &mut state, &mut view, &rows, job.loading.as_deref());
     });
 
-    egui::Panel::right("inspector").resizable(true).default_size(320.0).show(&mut root, |ui| {
+    egui::Panel::right("inspector").resizable(true).default_size(320.0).size_range(220.0..=side_max).show(&mut root, |ui| {
         ui.horizontal(|ui| {
             for (tab, label) in [(Tab::Car, "Car"), (Tab::Lighting, "Lighting"), (Tab::Audio, "Audio"), (Tab::Export, "Export")] {
                 ui.selectable_value(&mut view.tab, tab, label);

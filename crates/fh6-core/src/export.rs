@@ -161,7 +161,7 @@ mod lod_tests {
                 bone_pivot: Some([-2., 0., 0.]), lod: 1, lod_mask: 4, bucket_flags: 17,
                 bucket_order: 0, positions: vec![[-2., 0., 0.], [-1., 0., 0.], [-2., 1., 0.]],
                 normals: vec![[0., 0., 1.]; 3], uvs: vec![[0., 0.]; 3],
-                uvs1: vec![], ao_uvs: vec![], indices: vec![0, 1, 2],
+                uvs1: vec![], ao_uvs: vec![], tangents: Default::default(), indices: vec![0, 1, 2],
             }],
             ..Default::default()
         };
@@ -202,7 +202,7 @@ mod lod_tests {
             normals: vec![],
             uvs: vec![],
             uvs1: vec![],
-            ao_uvs: vec![],
+            ao_uvs: vec![], tangents: Default::default(),
             indices: vec![0, 1, 2],
         };
         let assets = CarAssets {
@@ -430,6 +430,43 @@ fn repack_rmao(pixel: &mut [u8], shift: f32) {
 mod material_tests {
     use super::*;
 
+    /// The game's stored frame and one derived from UV gradients must agree once
+    /// both are carried into glTF space, through a mirrored X and a rotated,
+    /// flipped material UV transform.
+    #[test]
+    fn game_tangents_match_uv_gradients_in_gltf_space() {
+        // A quad in the game's XY plane facing +Z, u along +X and v along +Y:
+        // dP/dv = N × T, so the stored handedness is +1.
+        let mesh = crate::assets::MeshAsset {
+            source: String::new(), name: String::new(), material: None, bone: None, bone_pivot: None,
+            lod: 0, lod_mask: 0, bucket_flags: 0, bucket_order: 0,
+            positions: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]],
+            normals: vec![[0., 0., 1.]; 4],
+            uvs: vec![[0., 0.], [1., 0.], [0., 1.], [1., 1.]],
+            uvs1: vec![], ao_uvs: vec![],
+            tangents: [vec![[1., 0., 0., 1.]; 4], vec![]],
+            indices: vec![0, 1, 2, 2, 1, 3],
+        };
+        for (angle, scale) in [(0.0f32, [1.0f32, 1.0f32]), (0.7, [2.0, 1.0]), (std::f32::consts::FRAC_PI_2, [-1.0, 3.0])] {
+            let (sin, cos) = angle.sin_cos();
+            let uvs: Vec<[f32; 2]> = mesh.uvs.iter().map(|[u, v]| [(u * cos - v * sin) * scale[0], (u * sin + v * cos) * scale[1]]).collect();
+            let stored = gltf_tangents(&mesh, &mesh.tangents[0], &uvs, angle, scale);
+            let derived = gltf_tangents(&mesh, &[], &uvs, angle, scale);
+            if angle == 0.0 {
+                // Mirrored into glTF space, +u runs along −X. With the bitangent toward
+                // −v, Bevy's MikkTSpace gives w = +1 for this layout.
+                assert_eq!(stored[0], [-1.0, 0.0, 0.0, 1.0]);
+            }
+            for (s, d) in stored.iter().zip(&derived) {
+                let along = s[0] * d[0] + s[1] * d[1] + s[2] * d[2];
+                // Anisotropic scale tilts the exact gradient; the direction must still agree.
+                assert!(along > 0.7, "angle {angle} scale {scale:?}: {s:?} vs {d:?}");
+                assert_eq!(s[3], d[3], "angle {angle} scale {scale:?}: handedness");
+                assert!(((s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt() - 1.0).abs() < 1e-5);
+            }
+        }
+    }
+
     #[test]
     fn normal_map_reconstructs_z_and_applies_tangent_strength() {
         assert_eq!(unpack_normal(191, 191, 0.0), [128, 128, 255, 255]);
@@ -485,6 +522,96 @@ impl MaterialImages<'_> {
         self.by_path.insert(path.to_owned(), Some(index));
         Ok(Some(index))
     }
+}
+
+fn cross3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// `t` without its component along unit `n`, normalised; any perpendicular if degenerate.
+fn orthonormal(t: [f32; 3], n: [f32; 3]) -> [f32; 3] {
+    let d = dot3(t, n);
+    let v = [t[0] - n[0] * d, t[1] - n[1] * d, t[2] - n[2] * d];
+    let l = dot3(v, v).sqrt();
+    if l > 1e-6 {
+        return v.map(|c| c / l);
+    }
+    let axis = if n[0].abs() < 0.9 { [1., 0., 0.] } else { [0., 1., 0.] };
+    let v = cross3(n, axis);
+    let l = dot3(v, v).sqrt().max(1e-12);
+    v.map(|c| c / l)
+}
+
+fn unit(v: [f32; 3]) -> [f32; 3] {
+    let l = dot3(v, v).sqrt();
+    if l > 1e-12 { v.map(|c| c / l) } else { [0., 1., 0.] }
+}
+
+/// glTF tangents (unit xyz, w = ±1, bitangent = w · normal × tangent) for the
+/// final UVs. glTF normal maps store +Y as image up, toward decreasing v, so the
+/// bitangent runs along −dP/dv: the same frame Bevy's and Blender's MikkTSpace give. Uses the game's stored frame when the mesh has one for this UV
+/// set, otherwise derives one from the UV gradients.
+fn gltf_tangents(mesh: &crate::assets::MeshAsset, game: &[[f32; 4]], final_uvs: &[[f32; 2]], angle: f32, scale: [f32; 2]) -> Vec<[f32; 4]> {
+    let count = mesh.positions.len();
+    let normals: Vec<[f32; 3]> = (0..count)
+        .map(|i| unit(gltf_car_space(mesh.normals.get(i).copied().unwrap_or([0., 1., 0.]))))
+        .collect();
+    if game.len() == count {
+        let (sin, cos) = angle.sin_cos();
+        let su = if scale[0] < 0.0 { -1.0 } else { 1.0 };
+        let sw = su * if scale[1] < 0.0 { -1.0 } else { 1.0 };
+        return game
+            .iter()
+            .zip(&mesh.normals)
+            .zip(&normals)
+            .map(|((&[x, y, z, w], &n), &gn)| {
+                // Game space: dP/du' = (cos · T − sin · B) / scale_u, with B = w · N × T.
+                let t = unit([x, y, z]);
+                let b = cross3(unit(n), t).map(|c| c * w);
+                let t = [0, 1, 2].map(|k| (cos * t[k] - sin * b[k]) * su);
+                // Reflecting X into glTF space reverses the frame's handedness, and
+                // the bitangent points to −v: the two sign changes cancel.
+                let [tx, ty, tz] = orthonormal(gltf_car_space(t), gn);
+                [tx, ty, tz, w * sw]
+            })
+            .collect();
+    }
+    // No stored frame: accumulate UV gradients per vertex in glTF space.
+    let positions: Vec<[f32; 3]> = mesh.positions.iter().map(|&p| gltf_car_space(p)).collect();
+    let mut du = vec![[0f32; 3]; count];
+    let mut dv = vec![[0f32; 3]; count];
+    for tri in mesh.indices.chunks_exact(3) {
+        let [a, b, c] = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
+        if a.max(b).max(c) >= count || a.max(b).max(c) >= final_uvs.len() {
+            continue;
+        }
+        let e1 = [0, 1, 2].map(|k| positions[b][k] - positions[a][k]);
+        let e2 = [0, 1, 2].map(|k| positions[c][k] - positions[a][k]);
+        let (du1, dv1) = (final_uvs[b][0] - final_uvs[a][0], final_uvs[b][1] - final_uvs[a][1]);
+        let (du2, dv2) = (final_uvs[c][0] - final_uvs[a][0], final_uvs[c][1] - final_uvs[a][1]);
+        let det = du1 * dv2 - du2 * dv1;
+        if det.abs() < 1e-12 {
+            continue;
+        }
+        let r = 1.0 / det;
+        for v in [a, b, c] {
+            for k in 0..3 {
+                du[v][k] += (e1[k] * dv2 - e2[k] * dv1) * r;
+                dv[v][k] += (e2[k] * du1 - e1[k] * du2) * r;
+            }
+        }
+    }
+    (0..count)
+        .map(|i| {
+            let [tx, ty, tz] = orthonormal(du[i], normals[i]);
+            let w = if dot3(cross3(normals[i], [tx, ty, tz]), dv[i]) < 0.0 { 1.0 } else { -1.0 };
+            [tx, ty, tz, w]
+        })
+        .collect()
 }
 
 fn write_uvs(uvs: impl Iterator<Item = [f32; 2]>, bin: &mut Vec<u8>, views: &mut Vec<Value>, accessors: &mut Vec<Value>) -> usize {
@@ -701,6 +828,25 @@ fn export_model(assets: &CarAssets, opts: &ExportOptions, out: &Path, external_d
         let orm_info = rmao_texture.zip(surface.as_ref()).map(|(index, s)| {
             json!({"index":index, "texCoord":channel(s.rmao_scale)})
         });
+        // TANGENT for normal-mapped draws: the game's own frame for the normal
+        // map's UV set, carried through the material's UV rotation and scale.
+        if let (Some(_), Some(s)) = (normal_texture, surface.as_ref()) {
+            let map_scale = s.normal_scale.unwrap_or(s.scale);
+            let final_uvs: Vec<[f32; 2]> = transformed_uvs(map_scale).collect();
+            let game = &mesh.tangents[usize::from(s.uv_set == 1)];
+            let tangents = gltf_tangents(mesh, game, &final_uvs, angle, map_scale);
+            align4(&mut bin);
+            let t_start = bin.len();
+            for t in &tangents {
+                for c in t {
+                    bin.extend_from_slice(&c.to_le_bytes());
+                }
+            }
+            let t_view = buffer_views.len();
+            buffer_views.push(json!({"buffer":0,"byteOffset":t_start,"byteLength":bin.len()-t_start,"target":34962}));
+            attrs["TANGENT"] = json!(accessors.len());
+            accessors.push(json!({"bufferView":t_view,"componentType":5126,"count":tangents.len(),"type":"VEC4"}));
+        }
 
         // INDICES
         align4(&mut bin);
